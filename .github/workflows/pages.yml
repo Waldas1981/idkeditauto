@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - arena/34a559ba-idkeditauto
   workflow_dispatch:
 
 permissions:
