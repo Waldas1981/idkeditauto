@@ -57,7 +57,7 @@ Then open `http://localhost:8080`. Project files and SQLite data live in the `ed
 
 ## GitHub Pages
 
-The `Deploy EDITMATE AI to GitHub Pages` workflow builds the React interface at the repository subpath and deploys it on pushes to `main` or `arena/34a559ba-idkeditauto`. GitHub Pages is static hosting: it cannot run FastAPI, FFmpeg, or the local project database. The hosted page is therefore an interface/feature preview, not an online video processor; it displays a notice with local-run instructions. To actually edit media, run both services on the computer that has the videos. No media should be uploaded to a third-party processing service.
+The `Deploy EDITMATE AI to GitHub Pages` workflow builds the React interface at the repository subpath and deploys it on pushes to `main` or `arena/34a559ba-idkeditauto`. Before its first successful run, set **Repository Settings → Pages → Build and deployment → Source → GitHub Actions**. GitHub Pages is static hosting: it cannot run FastAPI, FFmpeg, or the local project database. The hosted page is therefore an interface/feature preview, not an online video processor; it displays a notice with local-run instructions. To actually edit media, run both services on the computer that has the videos. No media should be uploaded to a third-party processing service.
 
 Once the Pages workflow finishes, the site URL is `https://waldas1981.github.io/idkeditauto/`.
 
