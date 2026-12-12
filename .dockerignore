@@ -1,0 +1,9 @@
+node_modules
+.venv
+.git
+backend/data
+*.mp4
+*.mov
+*.mkv
+*.webm
+npm-debug.log
