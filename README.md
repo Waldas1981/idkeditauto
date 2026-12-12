@@ -55,6 +55,12 @@ docker compose up --build
 
 Then open `http://localhost:8080`. Project files and SQLite data live in the `editmate-data` Docker volume. Docker is optional; all app software is free, but Docker/host compute, disks and any hosted deployment can have their own costs. A cloud deployment is **not** included and would no longer be local/private by default.
 
+## GitHub Pages
+
+The `Deploy EDITMATE AI to GitHub Pages` workflow builds the React interface at the repository subpath and deploys it on pushes to `main` or `arena/34a559ba-idkeditauto`. GitHub Pages is static hosting: it cannot run FastAPI, FFmpeg, or the local project database. The hosted page is therefore an interface/feature preview, not an online video processor; it displays a notice with local-run instructions. To actually edit media, run both services on the computer that has the videos. No media should be uploaded to a third-party processing service.
+
+Once the Pages workflow finishes, the site URL is `https://waldas1981.github.io/idkeditauto/`.
+
 ## Local storage and privacy
 
 By default, project data is written under `backend/data/` (`uploads/`, `exports/`, `thumbnails/`, `projects.sqlite3`). Set `EDITMATE_DATA` to move it elsewhere (`.env.example` documents the optional variable; export it in the shell before starting Uvicorn). This folder is ignored by Git. No media is sent to an EDITMATE server, because no such service is part of this app. Interface fonts are bundled with the frontend, so the website does not need a third-party font CDN. The Vite development server forwards requests to the backend on the same computer. Keep the API bound to loopback for personal use; do not expose it to an untrusted network without adding authentication and hardening.

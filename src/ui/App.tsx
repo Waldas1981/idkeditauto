@@ -142,6 +142,7 @@ export default function App() {
     [menuOpen, setMenuOpen] = useState(false),
     [playing, setPlaying] = useState(false),
     [uploadProgress, setUploadProgress] = useState(0);
+  const isGitHubPages = window.location.hostname.endsWith("github.io");
   const inputRef = useRef<HTMLInputElement>(null),
     videoRef = useRef<HTMLVideoElement>(null),
     pollRef = useRef<number | undefined>(undefined);
@@ -187,7 +188,11 @@ export default function App() {
       return;
     }
     if (server !== "ok") {
-      notify("Start the local API and FFmpeg first. See README → Quick start.");
+      notify(
+        isGitHubPages
+          ? "GitHub Pages hosts the interface only. Run EDITMATE locally to process video."
+          : "Start the local API and FFmpeg first. See README → Quick start.",
+      );
       return;
     }
     setBusy("upload");
@@ -549,6 +554,18 @@ export default function App() {
             <div className="top-avatar">E</div>
           </div>
         </header>
+        {isGitHubPages && (
+          <div className="pages-notice">
+            <HardDrive size={16} />
+            <span>
+              <b>Interface hosted on GitHub Pages.</b> Video processing stays on
+              your device and requires the local API + FFmpeg.
+            </span>
+            <a href="https://github.com/Waldas1981/idkeditauto#quick-start-development">
+              Run locally <ArrowRight size={14} />
+            </a>
+          </div>
+        )}
         <div className="content-wrap">
           {page === "home" && (
             <Dashboard
