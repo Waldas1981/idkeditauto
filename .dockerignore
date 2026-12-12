@@ -1,4 +1,5 @@
 node_modules
+public/ffmpeg
 .venv
 .git
 backend/data
