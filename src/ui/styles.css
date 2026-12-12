@@ -269,7 +269,10 @@ a {
 }
 .health-row.ok .health-dot,
 .engine-pill.ok .health-dot,
-.settings-engine-status .health-dot.ok {
+.health-row.browser-ready .health-dot,
+.engine-pill.browser-ready .health-dot,
+.settings-engine-status .health-dot.ok,
+.settings-engine-status .health-dot.browser-ready {
   background: #74ddb4;
   box-shadow: 0 0 9px #74ddb477;
 }
@@ -1890,6 +1893,7 @@ a {
   line-height: 1.5;
 }
 .progress-line {
+  position: relative;
   height: 4px;
   border-radius: 4px;
   background: #33303b;
@@ -1897,12 +1901,20 @@ a {
   overflow: hidden;
 }
 .progress-line i {
-  width: 62%;
-  animation: load 1.4s ease-in-out infinite alternate;
+  width: 0;
+  transition: width 0.18s ease;
 }
-@keyframes load {
+.progress-line i.indeterminate {
+  position: absolute;
+  width: 36%;
+  animation: indeterminate 1.15s ease-in-out infinite;
+}
+@keyframes indeterminate {
+  from {
+    transform: translateX(-110%);
+  }
   to {
-    width: 92%;
+    transform: translateX(290%);
   }
 }
 .upload-modal small {

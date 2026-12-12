@@ -44,6 +44,10 @@ import {
   Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { analyseVideo, renderVideo } from "../lib/browserVideo";
+import type { BrowserAnalysis } from "../lib/browserVideo";
+import { inspectVideo } from "../lib/inspectVideo";
+import { loadLocalProjects, saveLocalProject } from "../lib/localProjects";
 
 type Project = {
   id: string;
@@ -59,6 +63,9 @@ type Project = {
   analysis?: Analysis | null;
   created: string;
   has_export?: boolean;
+  browser?: boolean;
+  file?: File;
+  previewUrl?: string;
 };
 type Clip = {
   start: number;
@@ -143,6 +150,7 @@ export default function App() {
     [playing, setPlaying] = useState(false),
     [uploadProgress, setUploadProgress] = useState(0);
   const isGitHubPages = window.location.hostname.endsWith("github.io");
+  const browserMode = isGitHubPages || server !== "ok";
   const inputRef = useRef<HTMLInputElement>(null),
     videoRef = useRef<HTMLVideoElement>(null),
     pollRef = useRef<number | undefined>(undefined);
@@ -157,7 +165,13 @@ export default function App() {
       }
       setServer("ok");
       const p = await fetch(`${API}/projects`);
-      if (p.ok) setProjects(await p.json());
+      if (p.ok) {
+        const remote: Project[] = await p.json();
+        setProjects((current) => [
+          ...current.filter((item) => item.browser),
+          ...remote,
+        ]);
+      }
     } catch {
       setServer("offline");
     }
@@ -166,6 +180,33 @@ export default function App() {
     ping();
   }, [ping]);
   useEffect(() => {
+    let cancelled = false;
+    let urls: string[] = [];
+    loadLocalProjects()
+      .then((records) => {
+        if (cancelled) return;
+        const restored = records.map((record) => {
+          const previewUrl = URL.createObjectURL(record.file);
+          urls.push(previewUrl);
+          return {
+            ...record,
+            analysis: record.analysis as Analysis | null,
+            browser: true,
+            previewUrl,
+          } as Project;
+        });
+        setProjects((current) => [
+          ...restored,
+          ...current.filter((item) => !item.browser),
+        ]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+  useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 3600);
     return () => clearTimeout(t);
@@ -173,11 +214,78 @@ export default function App() {
   const refreshProjects = async () => {
     try {
       const r = await fetch(`${API}/projects`);
-      if (r.ok) setProjects(await r.json());
+      if (r.ok) {
+        const remote: Project[] = await r.json();
+        setProjects((current) => [
+          ...current.filter((item) => item.browser),
+          ...remote,
+        ]);
+      }
     } catch {}
   };
   const notify = (text: string) => setToast(text);
   const openFile = () => inputRef.current?.click();
+  const persistBrowserProject = async (value: Project) => {
+    if (!value.browser || !value.file) return;
+    await saveLocalProject({
+      id: value.id,
+      name: value.name,
+      file: value.file,
+      meta: value.meta,
+      analysis: value.analysis,
+      created: value.created,
+    });
+  };
+  const uploadInBrowser = async (file: File) => {
+    setBusy("upload");
+    setUploadProgress(15);
+    setMessage("Opening your video locally in this browser…");
+    try {
+      const meta = await inspectVideo(file);
+      const previewUrl = URL.createObjectURL(file);
+      const next: Project = {
+        id: `local-${crypto.randomUUID()}`,
+        name:
+          file.name.replace(/\.[^.]+$/, "").slice(0, 120) || "Untitled video",
+        file,
+        previewUrl,
+        meta,
+        browser: true,
+        created: new Date().toISOString(),
+        analysis: null,
+      };
+      setUploadProgress(100);
+      setProject(next);
+      setProjects((current) => [
+        next,
+        ...current.filter((item) => item.id !== next.id),
+      ]);
+      setExported(null);
+      setJob(null);
+      setPage("editor");
+      setMessage(
+        "Video ready. Choose a style and run Auto Edit in your browser.",
+      );
+      try {
+        await persistBrowserProject(next);
+        notify(
+          "Video stored privately in this browser. No install or account needed.",
+        );
+      } catch {
+        notify(
+          "Video ready in this tab. Browser storage is full, so it could not be saved for later.",
+        );
+      }
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? error.message
+          : "This browser could not open the video.",
+      );
+    } finally {
+      setBusy("");
+    }
+  };
   const upload = async (file?: File) => {
     if (!file) return;
     if (
@@ -188,11 +296,7 @@ export default function App() {
       return;
     }
     if (server !== "ok") {
-      notify(
-        isGitHubPages
-          ? "GitHub Pages hosts the interface only. Run EDITMATE locally to process video."
-          : "Start the local API and FFmpeg first. See README → Quick start.",
-      );
+      await uploadInBrowser(file);
       return;
     }
     setBusy("upload");
@@ -243,10 +347,97 @@ export default function App() {
       openFile();
       return;
     }
+    if (project.browser) {
+      if (!project.file) {
+        notify(
+          "This browser no longer has the original file. Re-select the video to continue.",
+        );
+        return;
+      }
+      setBusy("analysis");
+      setExported(null);
+      const browserJob = `browser-${Date.now()}`;
+      setJob({
+        id: browserJob,
+        status: "processing",
+        progress: 1,
+        message: "Starting browser engine…",
+      });
+      try {
+        const analysis = await analyseVideo(
+          project.file,
+          project.meta,
+          intensity,
+          style,
+          (message, progress) => {
+            setMessage(message);
+            setJob({ id: browserJob, status: "processing", progress, message });
+          },
+        );
+        const analyzedProject: Project = {
+          ...project,
+          meta: { ...project.meta, has_audio: analysis.has_audio },
+          analysis: analysis as Analysis,
+        };
+        setProject(analyzedProject);
+        setProjects((current) =>
+          current.map((item) =>
+            item.id === project.id ? analyzedProject : item,
+          ),
+        );
+        await persistBrowserProject(analyzedProject).catch(() => {});
+        if (analysis.highlights.length) {
+          const exportResult = await renderVideo(
+            project.file,
+            analyzedProject.meta,
+            analysis.highlights,
+            { aspect, quality, fps: Math.round(project.meta.fps || 30) },
+            (message, progress) => {
+              setMessage(message);
+              setJob({
+                id: browserJob,
+                status: "processing",
+                progress: Math.max(55, progress),
+                message,
+              });
+            },
+          );
+          setExported(exportResult);
+        }
+        setJob({
+          id: browserJob,
+          status: "completed",
+          progress: 100,
+          message: "First cut ready. Everything stayed in your browser.",
+        });
+        setMessage(
+          "First cut ready. Review the moments and download your export.",
+        );
+        notify(
+          analysis.highlights.length
+            ? `Browser edit ready · ${analysis.highlights.length} moments selected`
+            : "Analysis complete — no suitable moments found. Try another style or intensity.",
+        );
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error
+            ? error.message
+            : "Browser video processing failed.";
+        setJob({
+          id: browserJob,
+          status: "failed",
+          progress: 0,
+          message: errorMessage,
+          error: errorMessage,
+        });
+        notify(errorMessage);
+      } finally {
+        setBusy("");
+      }
+      return;
+    }
     if (server !== "ok") {
-      notify(
-        "The local API is not connected. Start it with the README instructions.",
-      );
+      notify("Re-select the source video to process it in this browser.");
       return;
     }
     setBusy("analysis");
@@ -308,7 +499,39 @@ export default function App() {
       return;
     }
     setBusy("render");
-    setMessage("Rendering locally with FFmpeg…");
+    setMessage(
+      project.browser
+        ? "Loading browser renderer…"
+        : "Rendering locally with FFmpeg…",
+    );
+    if (project.browser) {
+      if (!project.file) {
+        setBusy("");
+        notify("The source file is no longer available in this browser.");
+        return;
+      }
+      try {
+        const result = await renderVideo(
+          project.file,
+          project.meta,
+          clips,
+          { aspect, quality, fps: Math.round(project.meta.fps || 30) },
+          (message) => setMessage(message),
+        );
+        setExported(result);
+        setMessage("Export ready. Download the MP4 below.");
+        notify(
+          "Your video was rendered in this browser. It was never uploaded.",
+        );
+      } catch (error) {
+        notify(
+          error instanceof Error ? error.message : "Browser render failed.",
+        );
+      } finally {
+        setBusy("");
+      }
+      return;
+    }
     try {
       const r = await fetch(`${API}/projects/${project.id}/render`, {
         method: "POST",
@@ -334,8 +557,24 @@ export default function App() {
   };
   const saveTimeline = async (clips: Clip[]) => {
     if (!project?.analysis) return;
+    const analysis = { ...project.analysis, highlights: clips };
+    if (project.browser) {
+      const updated = { ...project, analysis };
+      setProject(updated);
+      setProjects((current) =>
+        current.map((item) => (item.id === project.id ? updated : item)),
+      );
+      try {
+        await persistBrowserProject(updated);
+        notify("Timeline saved in this browser.");
+      } catch {
+        notify(
+          "Changes are active for this session but could not be saved to browser storage.",
+        );
+      }
+      return;
+    }
     try {
-      const analysis = { ...project.analysis, highlights: clips };
       const r = await fetch(`${API}/projects/${project.id}/analysis`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -350,6 +589,13 @@ export default function App() {
     }
   };
   const selectProject = async (p: Project) => {
+    if (p.browser) {
+      setProject(p);
+      setExported(null);
+      setJob(null);
+      setPage("editor");
+      return;
+    }
     setProject(p);
     setExported(null);
     setJob(null);
@@ -405,10 +651,19 @@ export default function App() {
       );
       return;
     }
-    setProject({
+    const updated: Project = {
       ...project,
       analysis: { ...project.analysis, highlights: clips },
-    });
+    };
+    setProject(updated);
+    if (updated.browser) {
+      setProjects((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      void persistBrowserProject(updated).catch(() =>
+        notify("This edit could not be saved to browser storage."),
+      );
+    }
     setAssistant("");
     notify(note);
   };
@@ -484,16 +739,17 @@ export default function App() {
             </div>
             <BadgeCheck size={15} className="check-icon" />
           </div>
-          <button className={`health-row ${server}`} onClick={ping}>
+          <button
+            className={`health-row ${browserMode ? "browser-ready" : server}`}
+            onClick={ping}
+          >
             <span className="health-dot" />
             <span>
               {server === "ok"
                 ? "Local engine connected"
-                : server === "checking"
+                : server === "checking" && !isGitHubPages
                   ? "Checking local engine…"
-                  : server === "missing-ffmpeg"
-                    ? "FFmpeg / FFprobe required"
-                    : "Local engine offline"}
+                  : "Browser editing · no install"}
             </span>
             <CircleHelp size={14} />
           </button>
@@ -527,15 +783,11 @@ export default function App() {
             <b>{currentName}</b>
           </div>
           <div className="top-actions">
-            <div className={`engine-pill ${server}`}>
+            <div
+              className={`engine-pill ${browserMode ? "browser-ready" : server}`}
+            >
               <span className="health-dot" />
-              {server === "ok"
-                ? "Engine ready"
-                : server === "checking"
-                  ? "Connecting"
-                  : server === "missing-ffmpeg"
-                    ? "FFmpeg missing"
-                    : "Engine offline"}
+              {server === "ok" ? "Local engine ready" : "Browser mode"}
             </div>
             <button
               className="icon-btn"
@@ -558,11 +810,12 @@ export default function App() {
           <div className="pages-notice">
             <HardDrive size={16} />
             <span>
-              <b>Interface hosted on GitHub Pages.</b> Video processing stays on
-              your device and requires the local API + FFmpeg.
+              <b>Runs right in this website.</b> Video processing happens on
+              your device — no software install or account. The first edit loads
+              the bundled browser engine.
             </span>
-            <a href="https://github.com/Waldas1981/idkeditauto#quick-start-development">
-              Run locally <ArrowRight size={14} />
+            <a href="https://github.com/Waldas1981/idkeditauto/blob/main/README.md">
+              How it works <ArrowRight size={14} />
             </a>
           </div>
         )}
@@ -571,6 +824,7 @@ export default function App() {
             <Dashboard
               projects={projects}
               server={server}
+              browserMode={browserMode}
               onUpload={openFile}
               onEditor={() => changePage("editor")}
               onSelect={selectProject}
@@ -651,7 +905,9 @@ export default function App() {
           {page === "templates" && (
             <Presets setStyle={setStyle} onEdit={() => changePage("editor")} />
           )}
-          {page === "settings" && <Settings server={server} ping={ping} />}
+          {page === "settings" && (
+            <Settings server={server} browserMode={browserMode} ping={ping} />
+          )}
         </div>
       </main>
       <input
@@ -670,15 +926,27 @@ export default function App() {
             <div className="orbit">
               <LoaderCircle size={32} />
             </div>
-            <h3>Bringing your video in</h3>
-            <p>Saving a private copy in your local project library…</p>
+            <h3>
+              {browserMode ? "Opening your video" : "Bringing your video in"}
+            </h3>
+            <p>
+              {browserMode
+                ? "Reading the source locally — nothing is uploaded."
+                : "Saving a private copy in your local project library…"}
+            </p>
             <div className="progress-line">
-              <i style={{ width: `${uploadProgress}%` }} />
+              {browserMode ? (
+                <i className="indeterminate" />
+              ) : (
+                <i style={{ width: `${uploadProgress}%` }} />
+              )}
             </div>
             <small>
-              {uploadProgress === 100
-                ? "Upload complete · validating video…"
-                : `${uploadProgress}% uploaded · large videos take longer.`}
+              {browserMode
+                ? "Your video stays on this device."
+                : uploadProgress === 100
+                  ? "Upload complete · validating video…"
+                  : `${uploadProgress}% uploaded · large videos take longer.`}
             </small>
           </div>
         </div>
@@ -742,12 +1010,14 @@ function PageHeading({
 function Dashboard({
   projects,
   server,
+  browserMode,
   onUpload,
   onEditor,
   onSelect,
 }: {
   projects: Project[];
   server: string;
+  browserMode: boolean;
   onUpload: () => void;
   onEditor: () => void;
   onSelect: (p: Project) => void;
@@ -936,10 +1206,12 @@ function Dashboard({
           <div>
             <small>Processing engine</small>
             <b className="stat-status">
-              {server === "ok" ? "Ready" : "Offline"}
+              {server === "ok" ? "Local engine" : "Browser mode"}
             </b>
           </div>
-          <span className="stat-trend">FFmpeg powered</span>
+          <span className="stat-trend">
+            {browserMode ? "runs on this device" : "FFmpeg powered"}
+          </span>
         </div>
       </div>
       <div className="bottom-note">
@@ -1007,7 +1279,13 @@ function Editor({
   const [src, setSrc] = useState(""),
     [now, setNow] = useState(0);
   useEffect(() => {
-    setSrc(project ? `${API}/projects/${project.id}/source` : "");
+    setSrc(
+      project
+        ? project.browser
+          ? project.previewUrl || ""
+          : `${API}/projects/${project.id}/source`
+        : "",
+    );
     setNow(0);
     setPlaying(false);
   }, [project?.id]);
@@ -2338,7 +2616,15 @@ function Presets({
     </>
   );
 }
-function Settings({ server, ping }: { server: string; ping: () => void }) {
+function Settings({
+  server,
+  browserMode,
+  ping,
+}: {
+  server: string;
+  browserMode: boolean;
+  ping: () => void;
+}) {
   return (
     <>
       <PageHeading
@@ -2352,18 +2638,19 @@ function Settings({ server, ping }: { server: string; ping: () => void }) {
             <HardDrive size={18} />
           </div>
           <div className="settings-card-body">
-            <b>Local processing engine</b>
+            <b>Video processing engine</b>
             <p>
-              EDITMATE’s API processes uploads and exports with FFmpeg on this
-              computer.
+              EDITMATE can process video in this browser using a bundled
+              WebAssembly engine. No app, command line, account, or server
+              install is required. Files stay on this device.
             </p>
             <div className="settings-engine-status">
-              <span className={`health-dot ${server}`} />
-              {server === "ok"
-                ? "Connected · API and FFmpeg available"
-                : server === "missing-ffmpeg"
-                  ? "API is connected · install FFmpeg and FFprobe on PATH"
-                  : "Not connected · start the backend using README instructions"}
+              <span
+                className={`health-dot ${browserMode ? "browser-ready" : server}`}
+              />
+              {browserMode
+                ? "Browser mode · engine loads from this site when you first edit"
+                : "Local API connected · browser processing is also available"}
             </div>
           </div>
           <button className="small-outline" onClick={ping}>
